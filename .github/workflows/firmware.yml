@@ -1,0 +1,56 @@
+# Uebersetzt das Programm bei jeder Aenderung. main landet im Branch "firmware":
+#   version.json und drehteller.bin  -> holt sich der Drehteller selbst
+#   Drehteller-Webflasher.html       -> erstes Aufspielen per USB, ohne Arduino IDE
+name: Firmware
+on:
+  push:
+    branches: [main]
+    paths: ["Drehteller_S3/**", "tools/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: firmware
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    env:
+      KERN: "3.2.0"
+      URL: https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Uebersetzen
+        shell: bash
+        run: |
+          set -o pipefail
+          { arduino-cli core update-index --additional-urls "$URL" &&
+            arduino-cli core install "esp32:esp32@$KERN" --additional-urls "$URL" &&
+            arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=default,FlashSize=4M" \
+              --output-dir /tmp/bau Drehteller_S3; } 2>&1 | tee /tmp/bau.log
+      - name: Dateien bereitlegen
+        run: |
+          mkdir -p /tmp/aus && B=/tmp/bau/Drehteller_S3.ino
+          cp $B.bin /tmp/aus/drehteller.bin
+          V=$(grep -oP 'int VERSION = \K[0-9]+' Drehteller_S3/Drehteller_S3.ino)
+          printf '{"version":%s,"groesse":%s,"md5":"%s"}\n' "$V" "$(stat -c%s $B.bin)" "$(md5sum $B.bin | cut -d' ' -f1)" > /tmp/aus/version.json
+          cd /tmp && npm pack esptool-js@0.5.7 >/dev/null && tar xzf esptool-js-0.5.7.tgz && cd - >/dev/null
+          python3 tools/webflasher.py "$V" /tmp/package/bundle.js /tmp/aus/Drehteller-Webflasher.html \
+            0x0=$B.bootloader.bin 0x8000=$B.partitions.bin \
+            0xe000="$(find ~/.arduino15/packages/esp32 -name boot_app0.bin | head -1)" 0x10000=$B.bin
+          cat /tmp/aus/version.json
+      - name: Im Branch firmware ablegen
+        run: |
+          cd /tmp/aus && git init -q -b firmware
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A && git commit -qm "Version $(grep -oP '"version":\K[0-9]+' version.json) (${GITHUB_SHA::7})"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" firmware
+      - name: Protokoll ablegen
+        if: always()
+        run: |
+          mkdir -p /tmp/log && cd /tmp/log && git init -q -b protokoll
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          { echo "commit ${GITHUB_SHA::7} ergebnis ${{ job.status }}"; tail -c 60000 /tmp/bau.log; } > bau.log
+          git add -A && git commit -qm "Protokoll ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" protokoll

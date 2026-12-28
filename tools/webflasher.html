@@ -1,0 +1,24 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drehteller aufspielen</title><style>
+:root{--g:#f4efe5;--k:#fffdf8;--t:#2b2622;--n:#6f655b;--l:#ddd3c3;--a:#a9482a;--at:#fff}
+@media(prefers-color-scheme:dark){:root{--g:#1d1a17;--k:#292521;--t:#f3ece1;--n:#b3a798;--l:#443d36;--a:#e08a68;--at:#26130b}}
+body{margin:0;background:var(--g);color:var(--t);font:17px/1.5 -apple-system,system-ui,sans-serif}main{max-width:480px;margin:auto;padding:32px 20px}
+h1{font-size:22px;margin:0 0 12px}li{margin:6px 0}button{font:inherit;font-weight:600;width:100%;min-height:52px;border:0;border-radius:10px;background:var(--a);color:var(--at);cursor:pointer}
+button:disabled{opacity:.5}progress{width:100%;margin-top:16px;accent-color:var(--a)}p{color:var(--n)}pre{white-space:pre-wrap;font-size:12px;background:var(--k);border:1px solid var(--l);border-radius:10px;padding:10px;max-height:200px;overflow:auto}
+</style></head><body><main><h1>Drehteller, Version __VERSION__ aufspielen</h1>
+<ol><li>Akku abklemmen, falls angeschlossen.</li><li>ESP32-S3 mit einem USB-Datenkabel anstecken.</li><li>Knopf drücken und den Anschluss „USB JTAG/serial“ wählen.</li></ol>
+<button id="b">Verbinden und aufspielen</button><progress id="f" max="100" value="0"></progress><p id="s" role="status"></p>
+<p>Klappt das Verbinden nicht: BOOT gedrückt halten, kurz RST drücken, BOOT loslassen und noch einmal versuchen. Dein gespeichertes WLAN bleibt erhalten.</p>
+<details><summary>Protokoll</summary><pre id="l"></pre></details></main>
+<script type="module">/*ESPTOOL*/</script><script type="module">
+const TEILE="__TEILE__",{ESPLoader,Transport}=window.__esptool,$=i=>document.getElementById(i),s=t=>$('s').textContent=t,log=t=>$('l').textContent+=t+'\n';
+if(!('serial' in navigator)){$('b').disabled=true;s('Dieser Browser kann nicht auf USB zugreifen. Bitte die Datei in Chrome oder Edge am Computer öffnen.')}
+$('b').onclick=async()=>{let port,tr;try{port=await navigator.serial.requestPort()}catch{return}$('b').disabled=true;
+try{s('Verbinde …');tr=new Transport(port,false);const l=new ESPLoader({transport:tr,baudrate:921600,romBaudrate:115200,terminal:{clean(){},writeLine:log,write:log}});
+const chip=await l.main();if(!/S3/i.test(chip))throw new Error('Das ist kein ESP32-S3, sondern: '+chip);
+const d=TEILE.map(t=>({data:atob(t.b64),address:t.adresse})),g=d.reduce((a,t)=>a+t.data.length,0);
+await l.writeFlash({fileArray:d,flashSize:'keep',flashMode:'keep',flashFreq:'keep',eraseAll:false,compress:true,reportProgress:(i,w,n)=>{
+const p=Math.round((d.slice(0,i).reduce((a,t)=>a+t.data.length,0)+d[i].data.length*w/n)/g*100);$('f').value=p;s('Schreibe … '+p+' %')}});
+await l.after('hard_reset');s('Fertig. Bitte einmal kurz RST drücken. Danach http://drehteller.local öffnen.')}
+catch(e){s('Fehler: '+(e.message||e));log(e.stack||e)}try{await tr?.disconnect()}catch{}$('b').disabled=false};
+</script></body></html>
