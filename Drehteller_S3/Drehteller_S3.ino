@@ -23,7 +23,7 @@
 static const char *AP_NAME = "Drehteller";
 static const char *AP_PASSWORT = "drehteller";
 
-static const int VERSION = 5;       // bei jeder neuen Fassung um 1 erhoehen
+static const int VERSION = 6;       // bei jeder neuen Fassung um 1 erhoehen
 // Hier legt GitHub die fertig uebersetzten Fassungen ab
 static const char *UPD_URL = "https://raw.githubusercontent.com/MitKIprogrammieren/drehteller/firmware/";
 
@@ -48,6 +48,7 @@ uint32_t scanPauseMs = 0, scanSeit = 0;
 String updPasswort = "";        // wird auf der Bedienseite festgelegt
 const char *netzFehler = "";    // letzter Fehler beim Update aus dem Internet
 bool installieren = false;
+int autoRichtung = 0;           // nach dem Einschalten: -1 links, 0 stehen, 1 rechts
 
 void IRAM_ATTR spulen(uint8_t m) {
   const uint32_t alle = (1UL << PIN_IN1) | (1UL << PIN_IN2) | (1UL << PIN_IN3) | (1UL << PIN_IN4);
@@ -73,10 +74,10 @@ void apiStand() {
   float w = DREHSINN * 360.0f * (mPos - nullPos) / schritte;
   bool lauf = !motorSteht() || wartRichtung != 0;
   snprintf(b, sizeof b,
-    "{\"winkel\":%.1f,\"lauf\":%s,\"scan\":%s,\"foto\":%d,\"fotos\":%d,\"tempo\":%d,\"schritte\":%ld,\"netz\":\"%s\",\"version\":%d,\"updfehler\":\"%s\",\"pwda\":%s}",
+    "{\"winkel\":%.1f,\"lauf\":%s,\"scan\":%s,\"foto\":%d,\"fotos\":%d,\"tempo\":%d,\"schritte\":%ld,\"netz\":\"%s\",\"version\":%d,\"updfehler\":\"%s\",\"pwda\":%s,\"auto\":%d}",
     w, lauf ? "true" : "false", scanAn ? "true" : "false", scanFoto + 1, scanFotos, tempoSek,
     (long)schritte, apModus ? "Eigenes WLAN" : "Heim-WLAN", VERSION,
-    netzFehler, updPasswort.length() ? "true" : "false");
+    netzFehler, updPasswort.length() ? "true" : "false", autoRichtung);
   server.send(200, "application/json", b);
 }
 
@@ -251,6 +252,15 @@ const char *netzUpdate() {
   return nullptr;
 }
 
+// Dauerlauf: nach dem Einschalten von allein drehen, mit dem jetzigen Tempo
+void apiAuto() {
+  int r = constrain((int)server.arg("r").toInt(), -1, 1);
+  if (!motorSteht() || scanAn || wartRichtung != 0) return fehler("Bitte zuerst anhalten.");
+  autoRichtung = r; speicher.putInt("auto", r); speicher.putInt("autotempo", tempoSek);
+  if (r != 0) fahre(r * DREHSINN, -1);
+  gut();
+}
+
 void netzStarten() {
   String s = speicher.getString("ssid", ""), p = speicher.getString("pw", "");
   if (s.length()) {
@@ -278,7 +288,8 @@ void setup() {
   speicher.begin("drehteller", false);
   schritte = speicher.getInt("schritte", SCHRITTE_STANDARD);
   updPasswort = speicher.getString("updpw", "");
-  tempoSetzen(70);
+  tempoSetzen(speicher.getInt("autotempo", 70));
+  autoRichtung = speicher.getInt("auto", 0);
 
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   uhrwerk = timerBegin(1000000);
@@ -290,6 +301,8 @@ void setup() {
   timerAlarmWrite(uhrwerk, 1000000 / TAKT_HZ, true);
   timerAlarmEnable(uhrwerk);
 #endif
+
+  if (autoRichtung != 0) motorStart(autoRichtung * DREHSINN, -1);  // dreht schon, waehrend das WLAN gesucht wird
 
   netzStarten();
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", SEITE); });
@@ -307,6 +320,7 @@ void setup() {
     nullPos = mPos; gut(); });
   server.on("/api/wlan", HTTP_POST, apiWlan);
   server.on("/api/schritte", HTTP_POST, apiSchritte);
+  server.on("/api/auto", HTTP_POST, apiAuto);
   server.on("/api/suche", HTTP_POST, apiSuche);
   server.on("/api/install", HTTP_POST, apiInstall);
   server.on("/api/passwort", HTTP_POST, apiPasswort);
@@ -345,7 +359,7 @@ void loop() {
   ablauf();
   if (neustart && (int32_t)(millis() - neustartUm) >= 0) ESP.restart();
   // War der Router nur langsam: nach 5 Minuten ohne Besucher neu versuchen
-  if (apModus && speicher.isKey("ssid") && motorSteht() && !scanAn && wartRichtung == 0) {
+  if (apModus && speicher.isKey("ssid") && (motorSteht() || autoRichtung != 0) && !scanAn && wartRichtung == 0) {
     if (WiFi.softAPgetStationNum() > 0) apSeit = millis();
     else if (millis() - apSeit > 300000UL) ESP.restart();
   }

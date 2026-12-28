@@ -33,6 +33,9 @@ label{display:block;font-size:14px;color:var(--n)}input{width:100%;padding:0 12p
 <section><h2>Tempo</h2><div class="r" id="tempo">
 <button data-s="140">Langsam</button><button data-s="70">Mittel</button><button data-s="40">Schnell</button></div>
 <p class="k" id="tt"></p></section>
+<section><h2>Dauerlauf nach dem Einschalten</h2><div class="r" id="auto">
+<button data-r="-1">↺ Links</button><button data-r="0">Aus</button><button data-r="1">Rechts ↻</button></div>
+<p class="k">Dreht mit dem gewählten Tempo von allein los, sobald er Strom bekommt.</p></section>
 <section><h2>Für den 3D-Scan</h2><div class="r">
 <label>Fotos pro Runde<input id="n" type="number" inputmode="numeric" min="4" max="180" value="36"></label>
 <label>Pause in Sekunden<input id="p" type="number" inputmode="decimal" min="0.5" max="60" step="0.5" value="3"></label></div>
@@ -91,12 +94,14 @@ x.upload.onprogress=e=>u(`${Math.round(e.loaded/e.total*100)} % übertragen. Str
 x.onload=()=>{if(x.status==200){u('Fertig. Der Drehteller startet neu …');setTimeout(()=>location.reload(),15000)}else{u(x.responseText);$('ub').disabled=false;hol()}};
 x.onerror=()=>{u('Verbindung abgebrochen. Das alte Programm bleibt erhalten.');$('ub').disabled=false;hol()};x.send(f)}
 $('tempo').onclick=e=>{const s=e.target.dataset.s;if(s)los('tempo',{s})};
+$('auto').onclick=e=>{const r=e.target.dataset.r;if(r)los('auto',{r})};
 async function hol(){clearTimeout(uhr);if(document.hidden)return;try{const a=await fetch('/api/stand',{cache:'no-store'});zeig(await a.json())}
 catch(e){$('stand').textContent='Keine Verbindung zum Drehteller'}clearTimeout(uhr);uhr=setTimeout(hol,z&&z.lauf?1000:3000)}
 function zeig(s){z=s;const w=((s.winkel%360)+360)%360;
 $('teller').style.transform=`rotate(${s.winkel}deg)`;
 $('stand').textContent=s.scan?(s.lauf?`Fährt zu Foto ${s.foto} von ${s.fotos}`:`Foto ${s.foto} von ${s.fotos}: jetzt auslösen`):(s.lauf?'Dreht':'Steht')+` bei ${w.toFixed(0)}°`;
 $('netz').textContent=s.netz;$('ver').textContent=s.version;$('ph').textContent=s.pwda?'Nur nötig, wenn das automatische Update nicht klappt.':'Lege zuerst ein eigenes Passwort fest, mindestens 8 Zeichen.';document.querySelectorAll('#tempo button').forEach(b=>{const n=b.dataset.s==s.tempo;b.classList.toggle('an',n);b.setAttribute('aria-pressed',n)});
+document.querySelectorAll('#auto button').forEach(b=>{const n=b.dataset.r==s.auto;b.classList.toggle('an',n);b.setAttribute('aria-pressed',n)});
 $('tt').textContent=`Eine Runde dauert etwa ${s.tempo} Sekunden.`;if(document.activeElement!=$('spr'))$('spr').value=s.schritte}
 document.addEventListener('visibilitychange',hol);hol();
 </script></body></html>)HTML";
