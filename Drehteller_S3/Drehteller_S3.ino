@@ -23,7 +23,7 @@
 static const char *AP_NAME = "Drehteller";
 static const char *AP_PASSWORT = "drehteller";
 
-static const int VERSION = 4;       // bei jeder neuen Fassung um 1 erhoehen
+static const int VERSION = 5;       // bei jeder neuen Fassung um 1 erhoehen
 // Hier legt GitHub die fertig uebersetzten Fassungen ab
 static const char *UPD_URL = "https://raw.githubusercontent.com/MitKIprogrammieren/drehteller/firmware/";
 

@@ -59,7 +59,7 @@ label{display:block;font-size:14px;color:var(--n)}input{width:100%;padding:0 12p
 <label class="m">Programmdatei (drehteller.bin)<input id="bin" type="file" style="padding:10px 12px"></label>
 <button class="m" id="ub" style="width:100%" onclick="update()">Datei aufspielen</button>
 <p class="k" id="us" role="status"></p></details>
-<p class="k">Programmversion <span id="ver"></span></p>
+<p class="k">Programmversion, automatisch aktuell gehalten über GitHub: <span id="ver"></span></p>
 </details></section></main><script>
 const $=i=>document.getElementById(i);let z=null,uhr;
 for(let i=0;i<8;i++)$('zahlen').innerHTML+=`<text x="100" y="33" transform="rotate(${i*45} 100 100)">${i+1}</text>`;
