@@ -10,6 +10,7 @@
 #include <Preferences.h>
 #include "soc/gpio_reg.h"
 #include "motor.h"
+#include "protokoll.h"
 #include "seite.h"
 
 // ---------- Anschluesse ----------
@@ -23,7 +24,7 @@
 static const char *AP_NAME = "Drehteller";
 static const char *AP_PASSWORT = "drehteller";
 
-static const int VERSION = 6;       // bei jeder neuen Fassung um 1 erhoehen
+static const int VERSION = 7;       // bei jeder neuen Fassung um 1 erhoehen
 // Hier legt GitHub die fertig uebersetzten Fassungen ab
 static const char *UPD_URL = "https://raw.githubusercontent.com/MitKIprogrammieren/drehteller/firmware/";
 
@@ -50,6 +51,8 @@ const char *netzFehler = "";    // letzter Fehler beim Update aus dem Internet
 bool installieren = false;
 int autoRichtung = 0;           // nach dem Einschalten: -1 links, 0 stehen, 1 rechts
 
+float gradEsp = 0;              // Chiptemperatur, ungefaehr
+
 void IRAM_ATTR spulen(uint8_t m) {
   const uint32_t alle = (1UL << PIN_IN1) | (1UL << PIN_IN2) | (1UL << PIN_IN3) | (1UL << PIN_IN4);
   uint32_t an = 0;
@@ -70,14 +73,15 @@ void gut() { server.send(200, "text/plain", "ok"); }
 void fehler(const char *t) { server.send(400, "text/plain; charset=utf-8", t); }
 
 void apiStand() {
-  char b[460];
+  char b[560];
   float w = DREHSINN * 360.0f * (mPos - nullPos) / schritte;
   bool lauf = !motorSteht() || wartRichtung != 0;
   snprintf(b, sizeof b,
-    "{\"winkel\":%.1f,\"lauf\":%s,\"scan\":%s,\"foto\":%d,\"fotos\":%d,\"tempo\":%d,\"schritte\":%ld,\"netz\":\"%s\",\"version\":%d,\"updfehler\":\"%s\",\"pwda\":%s,\"auto\":%d}",
+    "{\"winkel\":%.1f,\"lauf\":%s,\"scan\":%s,\"foto\":%d,\"fotos\":%d,\"tempo\":%d,\"schritte\":%ld,\"netz\":\"%s\",\"version\":%d,\"updfehler\":\"%s\",\"pwda\":%s,\"auto\":%d,\"tesp\":%.0f,\"runden\":%.2f,\"log\":%lu}",
     w, lauf ? "true" : "false", scanAn ? "true" : "false", scanFoto + 1, scanFotos, tempoSek,
     (long)schritte, apModus ? "Eigenes WLAN" : "Heim-WLAN", VERSION,
-    netzFehler, updPasswort.length() ? "true" : "false", autoRichtung);
+    netzFehler, updPasswort.length() ? "true" : "false", autoRichtung,
+    gradEsp, (double)zaehlSp.schritte / schritte, (unsigned long)logNr);
   server.send(200, "application/json", b);
 }
 
@@ -87,6 +91,7 @@ void apiScan() {
   if (n < 4 || n > 180) return fehler("Bitte 4 bis 180 Fotos eintragen.");
   if (p < 0.5f || p > 60) return fehler("Bitte 0,5 bis 60 Sekunden Pause eintragen.");
   if (!motorSteht()) return fehler("Bitte zuerst anhalten.");
+  logge(L_SCAN, n);
   wartRichtung = 0; scanFotos = n; scanFoto = 0; scanStart = mPos;
   scanPauseMs = (uint32_t)(p * 1000); scanSeit = millis(); scanPause = true; scanAn = true;
   gut();
@@ -257,8 +262,24 @@ void apiAuto() {
   int r = constrain((int)server.arg("r").toInt(), -1, 1);
   if (!motorSteht() || scanAn || wartRichtung != 0) return fehler("Bitte zuerst anhalten.");
   autoRichtung = r; speicher.putInt("auto", r); speicher.putInt("autotempo", tempoSek);
-  if (r != 0) fahre(r * DREHSINN, -1);
+  if (r != 0) { fahre(r * DREHSINN, -1); logge(L_DREHT, r, tempoSek); }
   gut();
+}
+
+// ---------- Protokoll ----------
+void netzWache() {
+  static uint32_t geprueft = 0, wegSeit = 0;
+  static bool weg = false, gemeldet = false;
+  if (apModus || millis() - geprueft < 1000) return;
+  geprueft = millis();
+  logUhrPruefen();
+  if (WiFi.status() != WL_CONNECTED) {
+    if (!weg) { weg = true; wegSeit = millis(); }
+    if (!gemeldet && millis() - wegSeit > 10000) { gemeldet = true; logge(L_WLAN_WEG); }
+  } else if (weg) {
+    if (gemeldet) logge(L_WLAN_DA, (millis() - wegSeit) / 1000);
+    weg = gemeldet = false;
+  }
 }
 
 void netzStarten() {
@@ -272,9 +293,11 @@ void netzStarten() {
   }
   if (WiFi.status() == WL_CONNECTED) {
     WiFi.setSleep(false);
+    configTime(0, 0, "pool.ntp.org", "fritz.box");
     Serial.print("Bereit: http://"); Serial.println(WiFi.localIP());
   } else {
     apModus = true; apSeit = millis();
+    if (s.length()) logge(L_EIGENES_WLAN);
     WiFi.mode(WIFI_AP); WiFi.softAP(AP_NAME, AP_PASSWORT);
     Serial.print("Eigenes WLAN \"Drehteller\", Adresse: http://"); Serial.println(WiFi.softAPIP());
   }
@@ -286,6 +309,8 @@ void setup() {
   const int pins[4] = {PIN_IN1, PIN_IN2, PIN_IN3, PIN_IN4};
   for (int i = 0; i < 4; i++) { pinMode(pins[i], OUTPUT); digitalWrite(pins[i], LOW); }
   speicher.begin("drehteller", false);
+  logBeginn(speicher);
+  zaehlBeginn(speicher);
   schritte = speicher.getInt("schritte", SCHRITTE_STANDARD);
   updPasswort = speicher.getString("updpw", "");
   tempoSetzen(speicher.getInt("autotempo", 70));
@@ -302,14 +327,17 @@ void setup() {
   timerAlarmEnable(uhrwerk);
 #endif
 
-  if (autoRichtung != 0) motorStart(autoRichtung * DREHSINN, -1);  // dreht schon, waehrend das WLAN gesucht wird
+  if (autoRichtung != 0) { motorStart(autoRichtung * DREHSINN, -1); logge(L_DREHT, autoRichtung, tempoSek); }  // dreht schon, waehrend das WLAN gesucht wird
 
   netzStarten();
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", SEITE); });
   server.on("/api/stand", HTTP_GET, apiStand);
   server.on("/api/dreh", HTTP_POST, []() {
-    scanAn = false; fahre((server.arg("r").toInt() < 0 ? -1 : 1) * DREHSINN, -1); gut(); });
-  server.on("/api/stop", HTTP_POST, []() { allesHalt(); gut(); });
+    int r = server.arg("r").toInt() < 0 ? -1 : 1;
+    scanAn = false; fahre(r * DREHSINN, -1); logge(L_DREHT, r, tempoSek); gut(); });
+  server.on("/api/stop", HTTP_POST, []() {
+    if (!motorSteht() || scanAn || wartRichtung != 0) logge(L_HALT);
+    allesHalt(); gut(); });
   server.on("/api/tempo", HTTP_POST, []() { tempoSetzen(server.arg("s").toInt()); gut(); });
   server.on("/api/winkel", HTTP_POST, []() {
     float g = constrain(server.arg("g").toFloat(), -360.0f, 360.0f);
@@ -321,6 +349,9 @@ void setup() {
   server.on("/api/wlan", HTTP_POST, apiWlan);
   server.on("/api/schritte", HTTP_POST, apiSchritte);
   server.on("/api/auto", HTTP_POST, apiAuto);
+  server.on("/api/log", HTTP_GET, []() { server.send(200, "application/json", logJson()); });
+  server.on("/api/rundennull", HTTP_POST, []() { zaehlen(mWeg); zaehlSetzen(0); gut(); });
+  server.on("/api/logleer", HTTP_POST, []() { logLeeren(); gut(); });
   server.on("/api/suche", HTTP_POST, apiSuche);
   server.on("/api/install", HTTP_POST, apiInstall);
   server.on("/api/passwort", HTTP_POST, apiPasswort);
@@ -339,7 +370,7 @@ void ablauf() {
   if (!scanPause) { scanPause = true; scanSeit = millis(); return; }  // gerade angekommen
   if (millis() - scanSeit < scanPauseMs) return;
   if (scanFoto + 1 >= scanFotos) {    // letztes Foto fertig: Runde schliessen
-    scanAn = false;
+    scanAn = false; logge(L_SCAN_FERTIG, scanFotos);
     fahre(DREHSINN, abs(fotoZiel(scanFotos) - mPos));
     return;
   }
@@ -356,7 +387,12 @@ void loop() {
     if (netzFehler) timerStart(uhrwerk);      // altes Programm laeuft weiter
     else { netzFehler = ""; neustart = true; neustartUm = millis() + 500; }
   }
+  static uint32_t gemessen = 0;
+  if (!gemessen || millis() - gemessen >= 5000) { gemessen = millis(); gradEsp = temperatureRead(); }
+  zaehlen(mWeg);
+  netzWache();
   ablauf();
+  if (motorSteht() && !scanAn && wartRichtung == 0) { logSichern(speicher); zaehlSichern(speicher); }
   if (neustart && (int32_t)(millis() - neustartUm) >= 0) ESP.restart();
   // War der Router nur langsam: nach 5 Minuten ohne Besucher neu versuchen
   if (apModus && speicher.isKey("ssid") && (motorSteht() || autoRichtung != 0) && !scanAn && wartRichtung == 0) {

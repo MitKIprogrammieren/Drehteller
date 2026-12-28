@@ -16,6 +16,7 @@ static const int32_t V_START = 150;   // Halbschritte/s beim Anfahren
 static const int32_t RAMPE = 700;     // Halbschritte/s je Sekunde
 
 volatile int32_t mPos = 0;            // Stellung in Halbschritten
+volatile uint32_t mWeg = 0;           // alle Halbschritte seit dem Start, beide Richtungen
 volatile int32_t mRest = 0;           // noch zu fahren, -1 = endlos
 volatile int32_t mTempo = 500;        // Zieltempo in Halbschritten/s
 volatile int8_t mRichtung = 0;        // 0 = steht
@@ -45,6 +46,7 @@ void IRAM_ATTR takt() {
     return;
   }
   mPos = mPos + mRichtung;
+  mWeg = mWeg + 1;
   spulen(FOLGE[mPos & 7]);
   if (mRest > 0) mRest = mRest - 1;
 }

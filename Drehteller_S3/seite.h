@@ -20,6 +20,9 @@ button{padding:0 14px;cursor:pointer;touch-action:manipulation}button:active{opa
 label{display:block;font-size:14px;color:var(--n)}input{width:100%;padding:0 12px;margin-top:4px;font-size:17px;color:var(--t)}
 .m{margin-top:12px}p.k{font-size:14px;color:var(--n);margin:10px 0 0}summary{padding:4px 0;font-weight:600;cursor:pointer}
 #f{color:var(--a);text-align:center;margin:0}
+.pz{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--l);font-size:15px}.pz:first-child{border-top:0}
+.pz time{color:var(--n);flex:0 0 64px;font-size:14px;font-variant-numeric:tabular-nums}.pz b{display:block}.pz span{color:var(--n);font-size:14px}.pz.w b{color:var(--a)}
+dl{margin:0}dl div{display:flex;justify-content:space-between;padding:5px 0}dt{color:var(--n)}dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 </style></head><body><main>
 <header><h1>Drehteller</h1><span id="netz"></span></header>
 <svg id="dial" viewBox="0 -14 200 210" role="img" aria-label="Stellung des Tellers">
@@ -44,6 +47,8 @@ label{display:block;font-size:14px;color:var(--n)}input{width:100%;padding:0 12p
 <section><h2>Schrittweise</h2><div class="r">
 <button onclick="los('winkel',{g:-90})">−90°</button><button onclick="los('winkel',{g:-10})">−10°</button><button onclick="los('winkel',{g:10})">+10°</button><button onclick="los('winkel',{g:90})">+90°</button></div>
 <button class="m" style="width:100%" onclick="los('null')">Diese Stellung als 0° merken</button></section>
+<section><h2>Zustand</h2><dl><div><dt>Umdrehungen</dt><dd id="um"></dd></div><div><dt>ESP-Chip (ungefähr)</dt><dd id="te"></dd></div></dl><button class="m" style="width:100%" onclick="confirm('Umdrehungen auf 0 setzen?')&&los('rundennull')">Umdrehungen auf 0 setzen</button></section>
+<section><h2>Protokoll</h2><div id="pl"></div><div class="r m"><button id="pa" hidden onclick="alle=!alle;malLog()"></button><button onclick="leeren()">Protokoll leeren</button></div></section>
 <section><details><summary>Einstellungen</summary>
 <label class="m">WLAN-Name<input id="ssid" autocomplete="off" autocapitalize="off"></label>
 <label class="m">WLAN-Passwort<input id="pw" type="password" autocomplete="off"></label>
@@ -64,7 +69,26 @@ label{display:block;font-size:14px;color:var(--n)}input{width:100%;padding:0 12p
 <p class="k" id="us" role="status"></p></details>
 <p class="k">Installierte Version: <span id="ver"></span></p>
 </details></section></main><script>
-const $=i=>document.getElementById(i);let z=null,uhr;
+const $=i=>document.getElementById(i);let z=null,uhr,log=[],logNr=-1,alle=false;
+const GRUND={1:'Strom eingeschaltet',3:'Neustart durch Einstellung oder Update',4:'Neustart nach Programmfehler',5:'Neustart: Programm hing',6:'Neustart: Programm hing',7:'Neustart: Programm hing',9:'Spannung war zu niedrig. Netzteil und Kabel prüfen.'};
+function text(e){const [,,art,a,b]=e;switch(art){
+case 1:return['Eingeschaltet',GRUND[a]||'Neustart, Grund unbekannt',a>=4&&a<=9&&a!=8];
+case 2:return[`Dreht nach ${a<0?'links':'rechts'}`,`${b} Sekunden pro Runde`];
+case 3:return['Angehalten',''];
+case 4:return['Scan gestartet',`${a} Fotos`];
+case 5:return['Scan fertig',`${a} Fotos`];
+case 6:return['WLAN-Verbindung weg','',1];
+case 7:return['WLAN wieder da',`Nach ${a} Sekunden`];
+case 8:return['Heim-WLAN nicht gefunden','Eigenes WLAN „Drehteller“ gestartet',1]}
+return['Eintrag '+art,'']}
+function wann(e){if(!e[0]){const m=Math.floor(e[1]/60);return`+${Math.floor(m/60)}:${String(m%60).padStart(2,'0')} h`}
+const d=new Date(e[0]*1000),u=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+return d.toDateString()==new Date().toDateString()?u:d.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+' '+u}
+function malLog(){$('pl').innerHTML=log.length?log.slice(0,alle?99:5).map(e=>{const [t,u,w]=text(e);
+return`<div class="pz${w?' w':''}"><time>${wann(e)}</time><div><b>${t}</b><span>${u}</span></div></div>`}).join(''):'<p class="k">Noch keine Einträge.</p>';
+$('pa').hidden=log.length<6;$('pa').textContent=alle?'Weniger zeigen':`Alle ${log.length} zeigen`}
+async function holLog(n){try{const a=await fetch('/api/log',{cache:'no-store'});if(!a.ok)return;log=await a.json();logNr=n;malLog()}catch(e){}}
+function leeren(){if(log.length&&confirm('Alle Einträge im Protokoll löschen?'))los('logleer')}
 for(let i=0;i<8;i++)$('zahlen').innerHTML+=`<text x="100" y="33" transform="rotate(${i*45} 100 100)">${i+1}</text>`;
 async function los(b,o={}){clearTimeout(uhr);try{const a=await fetch('/api/'+b,{method:'POST',body:new URLSearchParams(o)});
 $('f').textContent=a.ok?'':await a.text();}catch(e){$('f').textContent='Drehteller antwortet nicht.'}hol()}
@@ -100,7 +124,7 @@ catch(e){$('stand').textContent='Keine Verbindung zum Drehteller'}clearTimeout(u
 function zeig(s){z=s;const w=((s.winkel%360)+360)%360;
 $('teller').style.transform=`rotate(${s.winkel}deg)`;
 $('stand').textContent=s.scan?(s.lauf?`Fährt zu Foto ${s.foto} von ${s.fotos}`:`Foto ${s.foto} von ${s.fotos}: jetzt auslösen`):(s.lauf?'Dreht':'Steht')+` bei ${w.toFixed(0)}°`;
-$('netz').textContent=s.netz;$('ver').textContent=s.version;$('ph').textContent=s.pwda?'Nur nötig, wenn das automatische Update nicht klappt.':'Lege zuerst ein eigenes Passwort fest, mindestens 8 Zeichen.';document.querySelectorAll('#tempo button').forEach(b=>{const n=b.dataset.s==s.tempo;b.classList.toggle('an',n);b.setAttribute('aria-pressed',n)});
+if(s.log!=logNr)holLog(s.log);$('um').textContent=s.runden.toLocaleString('de-DE',{minimumFractionDigits:1,maximumFractionDigits:1});$('te').textContent=`${s.tesp} °C`;$('netz').textContent=s.netz;$('ver').textContent=s.version;$('ph').textContent=s.pwda?'Nur nötig, wenn das automatische Update nicht klappt.':'Lege zuerst ein eigenes Passwort fest, mindestens 8 Zeichen.';document.querySelectorAll('#tempo button').forEach(b=>{const n=b.dataset.s==s.tempo;b.classList.toggle('an',n);b.setAttribute('aria-pressed',n)});
 document.querySelectorAll('#auto button').forEach(b=>{const n=b.dataset.r==s.auto;b.classList.toggle('an',n);b.setAttribute('aria-pressed',n)});
 $('tt').textContent=`Eine Runde dauert etwa ${s.tempo} Sekunden.`;if(document.activeElement!=$('spr'))$('spr').value=s.schritte}
 document.addEventListener('visibilitychange',hol);hol();
